@@ -3553,6 +3553,56 @@ async fn primary_thread_ignores_child_mcp_startup_notifications() {
 }
 
 #[tokio::test]
+async fn remote_mcp_startup_ignores_local_expected_servers() {
+    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let local_only_config = toml::from_str::<toml::Value>("command = 'true'")
+        .expect("test MCP config should parse")
+        .try_into()
+        .expect("test MCP config should deserialize");
+    app.config
+        .mcp_servers
+        .set(std::collections::HashMap::from([(
+            "local-only".to_string(),
+            local_only_config,
+        )]))
+        .expect("test MCP servers should accept any configuration");
+    app.app_server_target = crate::AppServerTarget::Remote {
+        endpoint: codex_app_server_client::RemoteAppServerEndpoint::WebSocket {
+            websocket_url: "ws://remote.example/rpc".to_string(),
+            auth_token: None,
+        },
+    };
+
+    app.refresh_mcp_startup_expected_servers();
+
+    app.chat_widget.handle_server_notification(
+        ServerNotification::McpServerStatusUpdated(McpServerStatusUpdatedNotification {
+            thread_id: None,
+            name: "remote-only".to_string(),
+            status: McpServerStartupState::Starting,
+            error: None,
+            failure_reason: None,
+        }),
+        /*replay_kind*/ None,
+    );
+
+    assert!(app.chat_widget.is_task_running_for_test());
+
+    app.chat_widget.handle_server_notification(
+        ServerNotification::McpServerStatusUpdated(McpServerStatusUpdatedNotification {
+            thread_id: None,
+            name: "remote-only".to_string(),
+            status: McpServerStartupState::Ready,
+            error: None,
+            failure_reason: None,
+        }),
+        /*replay_kind*/ None,
+    );
+
+    assert!(!app.chat_widget.is_task_running_for_test());
+}
+
+#[tokio::test]
 async fn app_scoped_mcp_startup_notifications_do_not_render_in_active_thread() {
     let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
     while app_event_rx.try_recv().is_ok() {}
